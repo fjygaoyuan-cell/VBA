@@ -1,0 +1,359 @@
+Option Explicit
+
+Sub GenerateLandValuationReport()
+    Dim wsData As Worksheet, wsOut As Worksheet
+    Dim lastRow As Long, i As Long, outRow As Long
+    Dim dictOwners As Object
+    Dim ownerKey As Variant, ownerRows As Collection
+    Dim rowIdx As Variant
+    
+    ' 設定工作表
+    On Error Resume Next
+    Set wsData = ThisWorkbook.Sheets("人序deta")
+    If wsData Is Nothing Then
+        MsgBox "找不到「人序deta」工作表，請確認名稱是否正確。", vbCritical
+        Exit Sub
+    End If
+    
+    Application.DisplayAlerts = False
+    On Error Resume Next
+    ThisWorkbook.Sheets("原地價換算表").Delete
+    On Error GoTo 0
+    Application.DisplayAlerts = True
+    
+    Set wsOut = ThisWorkbook.Sheets.Add(After:=wsData)
+    wsOut.Name = "原地價換算表"
+    
+    ' 用 B 欄 (所有權人) 來判斷最後一列
+    lastRow = wsData.Cells(wsData.Rows.Count, "B").End(xlUp).Row
+    
+    ' 1. 將資料純粹依「姓名」進行分群
+    Set dictOwners = CreateObject("Scripting.Dictionary")
+    For i = 2 To lastRow
+        Dim oName As String
+        oName = Trim(wsData.Cells(i, 2).Value)
+        If oName <> "" Then
+            If Not dictOwners.Exists(oName) Then
+                Set dictOwners(oName) = New Collection
+            End If
+            dictOwners(oName).Add i
+        End If
+    Next i
+    
+    outRow = 1
+    
+    ' 2. 針對每位所有權人產出報表
+    For Each ownerKey In dictOwners.Keys()
+        Set ownerRows = dictOwners(ownerKey)
+        Dim ownerName As String
+        ownerName = ownerKey
+        
+        ' 取得該所有權人的身分證
+        Dim ownerID As String
+        ownerID = wsData.Cells(ownerRows(1), 3).Value
+        
+        ' (a) 算重劃前 a 與 a' 總和 (四捨五入至小數點後第2位)
+        Dim sumA As Double, sumAPrime As Double
+        sumA = 0: sumAPrime = 0
+        For Each rowIdx In ownerRows
+            sumA = sumA + Application.WorksheetFunction.Round(Val(wsData.Cells(rowIdx, 9).Value), 2)
+            sumAPrime = sumAPrime + Application.WorksheetFunction.Round(Val(wsData.Cells(rowIdx, 12).Value), 2)
+        Next rowIdx
+        
+        ' 計算共同分母
+        Dim den As Long
+        den = CLng(Application.WorksheetFunction.Round(sumAPrime * 100, 0))
+        
+        ' (b) 算原地價相同土地面積合計
+        Dim dictGroups As Object
+        Set dictGroups = CreateObject("Scripting.Dictionary")
+        For Each rowIdx In ownerRows
+            Dim dateVal As String, priceVal As Double, dpKey As String
+            dateVal = wsData.Cells(rowIdx, 15).Value
+            priceVal = Val(wsData.Cells(rowIdx, 16).Value)
+            dpKey = dateVal & "|" & priceVal
+            
+            Dim aPrime As Double
+            aPrime = Application.WorksheetFunction.Round(Val(wsData.Cells(rowIdx, 12).Value), 2)
+            
+            If Not dictGroups.Exists(dpKey) Then
+                dictGroups(dpKey) = aPrime
+            Else
+                dictGroups(dpKey) = dictGroups(dpKey) + aPrime
+            End If
+        Next rowIdx
+        
+        ' ================= 排版開始 =================
+        Dim startPrintRow As Long
+        startPrintRow = outRow
+        
+        ' --- 報表大標題 ---
+        wsOut.Cells(outRow, 1).Value = "幸福自辦市地重劃區重劃後宗地原規定地價或前次移轉申報現值換算表"
+        wsOut.Cells(outRow, 1).Font.Size = 14
+        wsOut.Range(wsOut.Cells(outRow, 1), wsOut.Cells(outRow, 12)).Merge
+        wsOut.Range(wsOut.Cells(outRow, 1), wsOut.Cells(outRow, 12)).HorizontalAlignment = xlCenter
+        outRow = outRow + 2
+        
+        ' --- 個人資訊 ---
+        wsOut.Cells(outRow, 2).Value = "土地所有權人：" & ownerName
+        wsOut.Cells(outRow, 6).Value = "身分證字號：" & ownerID
+        wsOut.Cells(outRow, 11).Value = "換算月份：11505"
+        outRow = outRow + 1
+        
+        ' --- 重劃前大標題列 ---
+        wsOut.Cells(outRow, 1).Value = "  重  劃  前  土  地  資  料"
+        wsOut.Range(wsOut.Cells(outRow, 1), wsOut.Cells(outRow, 12)).Merge
+        wsOut.Range(wsOut.Cells(outRow, 1), wsOut.Cells(outRow, 12)).HorizontalAlignment = xlLeft
+        wsOut.Range(wsOut.Cells(outRow, 1), wsOut.Cells(outRow, 12)).Borders.LineStyle = xlContinuous
+        outRow = outRow + 1
+        
+        ' --- 重劃前表頭 ---
+        Dim h1 As Long: h1 = outRow
+        wsOut.Cells(h1, 1).Value = "段": wsOut.Range(wsOut.Cells(h1, 1), wsOut.Cells(h1 + 1, 1)).Merge
+        wsOut.Cells(h1, 2).Value = "小段": wsOut.Range(wsOut.Cells(h1, 2), wsOut.Cells(h1 + 1, 2)).Merge
+        wsOut.Cells(h1, 3).Value = "地號1": wsOut.Range(wsOut.Cells(h1, 3), wsOut.Cells(h1 + 1, 3)).Merge
+        wsOut.Cells(h1, 4).Value = "面積㎡": wsOut.Range(wsOut.Cells(h1, 4), wsOut.Cells(h1 + 1, 4)).Merge
+        wsOut.Cells(h1, 5).Value = "持分比率": wsOut.Range(wsOut.Cells(h1, 5), wsOut.Cells(h1 + 1, 5)).Merge
+        wsOut.Cells(h1, 6).Value = "持分面積": wsOut.Range(wsOut.Cells(h1, 6), wsOut.Cells(h1 + 1, 6)).Merge
+        wsOut.Cells(h1, 7).Value = "取配面積 a (1)": wsOut.Range(wsOut.Cells(h1, 7), wsOut.Cells(h1 + 1, 7)).Merge
+        
+        wsOut.Cells(h1, 8).Value = "評定重劃前地價(2)": wsOut.Cells(h1 + 1, 8).Value = "預配重劃前地價"
+        wsOut.Cells(h1, 9).Value = "地價換算後面積 a' (3)": wsOut.Range(wsOut.Cells(h1, 9), wsOut.Cells(h1 + 1, 9)).Merge
+        wsOut.Cells(h1, 10).Value = "原地價日期": wsOut.Cells(h1 + 1, 10).Value = "原地價(元/㎡)"
+        
+        wsOut.Cells(h1, 11).Value = "地價換算面積比例" & vbCrLf & "(a'/Σ a')" & vbCrLf & "(4)": wsOut.Range(wsOut.Cells(h1, 11), wsOut.Cells(h1 + 1, 11)).Merge
+        wsOut.Cells(h1, 12).Value = "原地價相同" & vbCrLf & "土地比例合計" & vbCrLf & "(5)": wsOut.Range(wsOut.Cells(h1, 12), wsOut.Cells(h1 + 1, 12)).Merge
+        
+        With wsOut.Range(wsOut.Cells(h1, 1), wsOut.Cells(h1 + 1, 12))
+            .HorizontalAlignment = xlCenter
+            .VerticalAlignment = xlCenter
+            .WrapText = True
+            .Borders.LineStyle = xlContinuous
+        End With
+        outRow = outRow + 2
+        
+        Dim data1Start As Long: data1Start = outRow
+        
+        ' --- 填入重劃前資料 ---
+        For Each rowIdx In ownerRows
+            Dim aP As Double
+            aP = Application.WorksheetFunction.Round(Val(wsData.Cells(rowIdx, 12).Value), 2)
+            
+            Dim num As Long
+            num = CLng(Application.WorksheetFunction.Round(aP * 100, 0))
+            
+            Dim strFraction As String
+            If den > 0 Then
+                strFraction = "'" & num & "/" & den
+            Else
+                strFraction = "'0"
+            End If
+            
+            Dim dVal As String, pVal As Double
+            dVal = wsData.Cells(rowIdx, 15).Value
+            pVal = Val(wsData.Cells(rowIdx, 16).Value)
+            
+            wsOut.Cells(outRow, 1).Value = wsData.Cells(rowIdx, 4).Value: wsOut.Range(wsOut.Cells(outRow, 1), wsOut.Cells(outRow + 1, 1)).Merge
+            wsOut.Cells(outRow, 2).Value = "-": wsOut.Range(wsOut.Cells(outRow, 2), wsOut.Cells(outRow + 1, 2)).Merge
+            wsOut.Cells(outRow, 3).Value = wsData.Cells(rowIdx, 5).Value: wsOut.Range(wsOut.Cells(outRow, 3), wsOut.Cells(outRow + 1, 3)).Merge
+            wsOut.Cells(outRow, 4).Value = wsData.Cells(rowIdx, 6).Value: wsOut.Range(wsOut.Cells(outRow, 4), wsOut.Cells(outRow + 1, 4)).Merge
+            wsOut.Cells(outRow, 5).Value = "'" & wsData.Cells(rowIdx, 7).Value: wsOut.Range(wsOut.Cells(outRow, 5), wsOut.Cells(outRow + 1, 5)).Merge
+            
+            ' ★ F欄：持分面積 (四捨五入至小數點2位)
+            wsOut.Cells(outRow, 6).Value = Application.WorksheetFunction.Round(Val(wsData.Cells(rowIdx, 8).Value), 2)
+            wsOut.Cells(outRow, 6).NumberFormat = "0.00"
+            wsOut.Range(wsOut.Cells(outRow, 6), wsOut.Cells(outRow + 1, 6)).Merge
+            
+            ' G欄：取配面積 (四捨五入至小數點2位)
+            wsOut.Cells(outRow, 7).Value = Application.WorksheetFunction.Round(Val(wsData.Cells(rowIdx, 9).Value), 2)
+            wsOut.Cells(outRow, 7).NumberFormat = "0.00"
+            wsOut.Range(wsOut.Cells(outRow, 7), wsOut.Cells(outRow + 1, 7)).Merge
+            
+            wsOut.Cells(outRow, 8).Value = wsData.Cells(rowIdx, 10).Value
+            wsOut.Cells(outRow + 1, 8).Value = wsData.Cells(rowIdx, 11).Value
+            
+            ' I欄：換算面積 (四捨五入至小數點2位)
+            wsOut.Cells(outRow, 9).Value = aP
+            wsOut.Cells(outRow, 9).NumberFormat = "0.00"
+            wsOut.Range(wsOut.Cells(outRow, 9), wsOut.Cells(outRow + 1, 9)).Merge
+            
+            wsOut.Cells(outRow, 10).Value = dVal
+            wsOut.Cells(outRow + 1, 10).Value = pVal
+            
+            wsOut.Cells(outRow, 11).Value = strFraction: wsOut.Range(wsOut.Cells(outRow, 11), wsOut.Cells(outRow + 1, 11)).Merge
+            wsOut.Cells(outRow, 12).Value = strFraction: wsOut.Range(wsOut.Cells(outRow, 12), wsOut.Cells(outRow + 1, 12)).Merge
+            
+            outRow = outRow + 2
+        Next rowIdx
+        
+        ' 重劃前合計列
+        wsOut.Cells(outRow, 1).Value = "合計"
+        wsOut.Range(wsOut.Cells(outRow, 1), wsOut.Cells(outRow, 6)).Merge
+        wsOut.Range(wsOut.Cells(outRow, 1), wsOut.Cells(outRow, 6)).HorizontalAlignment = xlCenter
+        
+        wsOut.Cells(outRow, 7).Value = sumA
+        wsOut.Cells(outRow, 7).NumberFormat = "0.00"
+        
+        wsOut.Cells(outRow, 9).Value = sumAPrime
+        wsOut.Cells(outRow, 9).NumberFormat = "0.00"
+        
+        If den > 0 Then
+            wsOut.Cells(outRow, 11).Value = "'" & den & "/" & den
+            wsOut.Cells(outRow, 12).Value = "'" & den & "/" & den
+        Else
+            wsOut.Cells(outRow, 11).Value = "'0"
+            wsOut.Cells(outRow, 12).Value = "'0"
+        End If
+        
+        With wsOut.Range(wsOut.Cells(data1Start, 1), wsOut.Cells(outRow, 12))
+            .Borders.LineStyle = xlContinuous
+            .HorizontalAlignment = xlCenter
+            .VerticalAlignment = xlCenter
+        End With
+        outRow = outRow + 2
+        
+        ' --- 尋找重劃後資料 ---
+        Dim afterDataRow As Long
+        afterDataRow = -1
+        For Each rowIdx In ownerRows
+            If Trim(wsData.Cells(rowIdx, 28).Value) <> "" And Trim(wsData.Cells(rowIdx, 28).Value) <> "-" Then
+                afterDataRow = rowIdx
+                Exit For
+            End If
+        Next rowIdx
+        
+        If afterDataRow > 0 Then
+            wsOut.Cells(outRow, 1).Value = "  重   劃   後   分   配   土   地   資   料"
+            wsOut.Range(wsOut.Cells(outRow, 1), wsOut.Cells(outRow, 8)).Merge
+            wsOut.Range(wsOut.Cells(outRow, 1), wsOut.Cells(outRow, 8)).HorizontalAlignment = xlLeft
+            
+            wsOut.Cells(outRow, 9).Value = "重  劃  後  原  地  價"
+            wsOut.Range(wsOut.Cells(outRow, 9), wsOut.Cells(outRow, 12)).Merge
+            wsOut.Range(wsOut.Cells(outRow, 9), wsOut.Cells(outRow, 12)).HorizontalAlignment = xlCenter
+            wsOut.Range(wsOut.Cells(outRow, 1), wsOut.Cells(outRow, 12)).Borders.LineStyle = xlContinuous
+            outRow = outRow + 1
+            
+            Dim h2 As Long: h2 = outRow
+            wsOut.Cells(h2, 1).Value = "段": wsOut.Range(wsOut.Cells(h2, 1), wsOut.Cells(h2 + 1, 1)).Merge
+            wsOut.Cells(h2, 2).Value = "小段": wsOut.Range(wsOut.Cells(h2, 2), wsOut.Cells(h2 + 1, 2)).Merge
+            wsOut.Cells(h2, 3).Value = "地號2": wsOut.Range(wsOut.Cells(h2, 3), wsOut.Cells(h2 + 1, 3)).Merge
+            wsOut.Cells(h2, 4).Value = "面積㎡": wsOut.Range(wsOut.Cells(h2, 4), wsOut.Cells(h2 + 1, 4)).Merge
+            wsOut.Cells(h2, 5).Value = "持分比率(6)": wsOut.Range(wsOut.Cells(h2, 5), wsOut.Cells(h2 + 1, 5)).Merge
+            wsOut.Cells(h2, 6).Value = "持分面積(7)": wsOut.Range(wsOut.Cells(h2, 6), wsOut.Cells(h2 + 1, 6)).Merge
+            wsOut.Cells(h2, 7).Value = "應分配" & vbCrLf & "面積(8)": wsOut.Range(wsOut.Cells(h2, 7), wsOut.Cells(h2 + 1, 7)).Merge
+            wsOut.Cells(h2, 8).Value = "超配面積" & vbCrLf & "(9)=(7)-(8)": wsOut.Range(wsOut.Cells(h2, 8), wsOut.Cells(h2 + 1, 8)).Merge
+            wsOut.Cells(h2, 9).Value = "評定重劃" & vbCrLf & "後地價(10)": wsOut.Range(wsOut.Cells(h2, 9), wsOut.Cells(h2 + 1, 9)).Merge
+            wsOut.Cells(h2, 10).Value = "公告完" & vbCrLf & "成日期": wsOut.Range(wsOut.Cells(h2, 10), wsOut.Cells(h2 + 1, 10)).Merge
+            wsOut.Cells(h2, 11).Value = "原地價日期": wsOut.Cells(h2 + 1, 11).Value = "原地價(元/㎡)"
+            wsOut.Cells(h2, 12).Value = "歷次取得" & vbCrLf & "持分比例": wsOut.Range(wsOut.Cells(h2, 12), wsOut.Cells(h2 + 1, 12)).Merge
+            
+            With wsOut.Range(wsOut.Cells(h2, 1), wsOut.Cells(h2 + 1, 12))
+                .HorizontalAlignment = xlCenter
+                .VerticalAlignment = xlCenter
+                .WrapText = True
+                .Borders.LineStyle = xlContinuous
+            End With
+            outRow = outRow + 2
+            
+            Dim data2Start As Long: data2Start = outRow
+            
+            Dim afShareText As String, afShare As Double
+            afShareText = wsData.Cells(afterDataRow, 30).Value
+            afShare = EvalFraction(afShareText)
+            
+            ' ★ 同步把重劃後的面積也四捨五入至第2位，確保精準
+            Dim afShareArea As Double, afExcessArea As Double, afAllocArea As Double
+            afShareArea = Application.WorksheetFunction.Round(Val(wsData.Cells(afterDataRow, 31).Value), 2)
+            afExcessArea = Val(wsData.Cells(afterDataRow, 32).Value) ' 通常超配面積本身已固定
+            afAllocArea = afShareArea - afExcessArea
+            
+            Dim dpKey2 As Variant
+            For Each dpKey2 In dictGroups.Keys
+                Dim gDate As String, gPrice As String, gPropSum As Double
+                gDate = Split(dpKey2, "|")(0)
+                gPrice = Split(dpKey2, "|")(1)
+                
+                If sumAPrime > 0 Then
+                    gPropSum = dictGroups(dpKey2) / sumAPrime
+                Else
+                    gPropSum = 0
+                End If
+                
+                wsOut.Cells(outRow, 1).Value = wsData.Cells(afterDataRow, 26).Value: wsOut.Range(wsOut.Cells(outRow, 1), wsOut.Cells(outRow + 1, 1)).Merge
+                wsOut.Cells(outRow, 2).Value = wsData.Cells(afterDataRow, 27).Value: wsOut.Range(wsOut.Cells(outRow, 2), wsOut.Cells(outRow + 1, 2)).Merge
+                wsOut.Cells(outRow, 3).Value = wsData.Cells(afterDataRow, 28).Value: wsOut.Range(wsOut.Cells(outRow, 3), wsOut.Cells(outRow + 1, 3)).Merge
+                wsOut.Cells(outRow, 4).Value = wsData.Cells(afterDataRow, 29).Value: wsOut.Range(wsOut.Cells(outRow, 4), wsOut.Cells(outRow + 1, 4)).Merge
+                wsOut.Cells(outRow, 5).Value = "'" & afShareText: wsOut.Range(wsOut.Cells(outRow, 5), wsOut.Cells(outRow + 1, 5)).Merge
+                
+                ' ★ 重劃後 F 欄：持分面積 (四捨五入至小數點2位)
+                wsOut.Cells(outRow, 6).Value = afShareArea
+                wsOut.Cells(outRow, 6).NumberFormat = "0.00"
+                wsOut.Range(wsOut.Cells(outRow, 6), wsOut.Cells(outRow + 1, 6)).Merge
+                
+                wsOut.Cells(outRow, 7).Value = afAllocArea: wsOut.Range(wsOut.Cells(outRow, 7), wsOut.Cells(outRow + 1, 7)).Merge
+                wsOut.Cells(outRow, 8).Value = afExcessArea: wsOut.Range(wsOut.Cells(outRow, 8), wsOut.Cells(outRow + 1, 8)).Merge
+                wsOut.Cells(outRow, 9).Value = wsData.Cells(afterDataRow, 33).Value: wsOut.Range(wsOut.Cells(outRow, 9), wsOut.Cells(outRow + 1, 9)).Merge
+                wsOut.Cells(outRow, 10).Value = wsData.Cells(afterDataRow, 34).Value: wsOut.Range(wsOut.Cells(outRow, 10), wsOut.Cells(outRow + 1, 10)).Merge
+                
+                wsOut.Cells(outRow, 11).Value = gDate
+                wsOut.Cells(outRow + 1, 11).Value = gPrice
+                
+                Dim histProp As Double
+                If afShareArea > 0 Then histProp = afShare * gPropSum * (1 - (afExcessArea / afShareArea)) Else histProp = 0
+                wsOut.Cells(outRow, 12).Value = histProp
+                wsOut.Cells(outRow, 12).NumberFormat = "0.000000"
+                wsOut.Range(wsOut.Cells(outRow, 12), wsOut.Cells(outRow + 1, 12)).Merge
+                
+                outRow = outRow + 2
+            Next dpKey2
+            
+            If afExcessArea > 0 Then
+                wsOut.Cells(outRow, 1).Value = wsData.Cells(afterDataRow, 26).Value: wsOut.Range(wsOut.Cells(outRow, 1), wsOut.Cells(outRow + 1, 1)).Merge
+                wsOut.Cells(outRow, 3).Value = wsData.Cells(afterDataRow, 28).Value: wsOut.Range(wsOut.Cells(outRow, 3), wsOut.Cells(outRow + 1, 3)).Merge
+                wsOut.Cells(outRow, 8).Value = "超配部分": wsOut.Range(wsOut.Cells(outRow, 8), wsOut.Cells(outRow + 1, 8)).Merge
+                
+                wsOut.Cells(outRow, 11).Value = "-" ' 日期
+                wsOut.Cells(outRow + 1, 11).Value = wsData.Cells(afterDataRow, 33).Value ' 價格
+                
+                wsOut.Cells(outRow, 12).Value = afShare * (afExcessArea / afShareArea)
+                wsOut.Cells(outRow, 12).NumberFormat = "0.000000"
+                wsOut.Range(wsOut.Cells(outRow, 12), wsOut.Cells(outRow + 1, 12)).Merge
+                outRow = outRow + 2
+            End If
+            
+            With wsOut.Range(wsOut.Cells(data2Start, 1), wsOut.Cells(outRow - 1, 12))
+                .Borders.LineStyle = xlContinuous
+                .HorizontalAlignment = xlCenter
+                .VerticalAlignment = xlCenter
+            End With
+            outRow = outRow + 1
+        End If
+        
+        wsOut.Cells(outRow, 2).Value = "初算："
+        wsOut.Cells(outRow, 6).Value = "複算："
+        wsOut.Cells(outRow, 11).Value = "日期：115年05月"
+        outRow = outRow + 2
+        
+        wsOut.HPageBreaks.Add Before:=wsOut.Cells(outRow, 1)
+        
+    Next ownerKey
+    
+    wsOut.Columns("A:L").EntireColumn.AutoFit
+    wsOut.Columns("H:H").ColumnWidth = 14
+    wsOut.Columns("K:L").ColumnWidth = 16
+    
+    MsgBox "報表已套用持分面積 F 欄四捨五入至小數第二位！", vbInformation
+End Sub
+
+' 解析文字分數的輔助函數
+Function EvalFraction(ByVal txt As String) As Double
+    On Error Resume Next
+    If InStr(txt, "/") > 0 Then
+        Dim parts() As String
+        parts = Split(txt, "/")
+        EvalFraction = Val(parts(0)) / Val(parts(1))
+    Else
+        EvalFraction = Val(txt)
+    End If
+    On Error GoTo 0
+End Function
